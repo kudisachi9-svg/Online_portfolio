@@ -1,0 +1,444 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>My Digital File Manager</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font-family: Arial, sans-serif; background: #f4f6f8; color: #1f2937;
+  }
+  header {
+    background: #111827; color: white; padding: 24px 18px;
+  }
+  header h1 { margin: 0 0 6px; font-size: 26px; }
+  header p { margin: 0; opacity: .8; }
+  .wrap { max-width: 1000px; margin: auto; padding: 20px; }
+  .panel {
+    background: white; border-radius: 16px; padding: 18px; margin-bottom: 18px;
+    box-shadow: 0 4px 18px rgba(0,0,0,.07);
+  }
+  .upload {
+    border: 2px dashed #9ca3af; padding: 28px; text-align: center; border-radius: 14px;
+  }
+  input, textarea, select, button {
+    font: inherit; border-radius: 9px; border: 1px solid #d1d5db;
+  }
+  input, textarea, select { width: 100%; padding: 10px; }
+  textarea { min-height: 90px; resize: vertical; }
+  button {
+    border: 0; padding: 10px 14px; cursor: pointer; background: #111827; color: white;
+  }
+  button.secondary { background: #e5e7eb; color: #111827; }
+  button.danger { background: #dc2626; }
+  .row { display: grid; grid-template-columns: 1fr 180px; gap: 12px; margin-top: 12px; }
+  .file-card {
+    border: 1px solid #e5e7eb; border-radius: 14px; padding: 16px; margin-top: 12px;
+    background: #fff;
+  }
+  .file-title { font-weight: bold; font-size: 17px; word-break: break-word; }
+  .meta { color: #6b7280; font-size: 13px; margin: 5px 0 12px; }
+  .desc { white-space: pre-wrap; color: #374151; margin: 10px 0; }
+  .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+  .empty { text-align: center; padding: 35px; color: #6b7280; }
+  .tag {
+    display: inline-block; padding: 4px 8px; background: #eef2ff;
+    border-radius: 999px; font-size: 12px; margin-bottom: 8px;
+  }
+  .stats { display:flex; gap:12px; flex-wrap:wrap; margin-top:12px; }
+  .stat { background:#f3f4f6; padding:10px 14px; border-radius:10px; }
+  @media(max-width:650px) {
+    .row { grid-template-columns: 1fr; }
+    .wrap { padding: 12px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap">
+    <h1>📁 <span id="appTitle">My Digital File Manager</span></h1>
+    <p id="welcomeText">Upload files, add descriptions, edit them, and keep everything organized.</p>
+  </div>
+</header>
+
+<main class="wrap">
+  <section class="panel">
+    <h2>👤 Your Name</h2>
+    <div class="row">
+      <input id="nameInput" placeholder="Enter your name">
+      <button onclick="saveName()">Save Name</button>
+    </div>
+    <p style="font-size:13px;color:#6b7280">Your name is saved on this browser and will appear at the top.</p>
+  </section>
+
+  <section class="panel">
+    <h2>Upload a file</h2>
+    <div class="upload">
+      <input id="fileInput" type="file">
+      <div class="row">
+        <input id="categoryInput" placeholder="Category (e.g. School, Projects)">
+        <button onclick="saveFile()">Upload & Save</button>
+      </div>
+      <div style="margin-top:12px">
+        <textarea id="descriptionInput" placeholder="Write a description for this file..."></textarea>
+      </div>
+      <p style="font-size:13px;color:#6b7280">
+        Files are stored in this browser using IndexedDB. They stay available after refreshing the page on this device/browser.
+      </p>
+    </div>
+  </section>
+
+  <section class="panel">
+    <div class="row" style="margin-top:0">
+      <input id="search" placeholder="🔎 Search files or descriptions..." oninput="render()">
+      <select id="filter" onchange="render()">
+        <option value="">All categories</option>
+      </select>
+    </div>
+    <div class="stats">
+      <div class="stat"><b id="count">0</b> files</div>
+      <div class="stat"><b id="size">0 B</b> stored</div>
+    </div>
+  </section>
+
+
+  <section class="panel">
+    <h2>🔄 Transfer to Another Device</h2>
+    <p style="color:#6b7280">
+      Export your saved files and settings into one backup file. On another device,
+      open this page and choose Import Backup to restore everything.
+    </p>
+    <div class="actions">
+      <button onclick="exportBackup()">Export Backup</button>
+      <label style="display:inline-block">
+        <input id="backupInput" type="file" accept=".dfmbackup,.json,application/json"
+               onchange="importBackup(this.files[0])" style="display:none">
+        <button type="button" class="secondary"
+                onclick="document.getElementById('backupInput').click()">Import Backup</button>
+      </label>
+    </div>
+    <p style="font-size:13px;color:#6b7280;margin-bottom:0">
+      The backup includes the uploaded video/files, descriptions, categories, and your name.
+      Keep the exported backup file when moving to another phone, tablet, or computer.
+    </p>
+  </section>
+
+  <section class="panel">
+    <h2>Your files</h2>
+    <div id="fileList"></div>
+  </section>
+</main>
+
+<script>
+const DB_NAME = "DigitalFileManagerDB";
+const STORE = "files";
+let db;
+
+function loadName() {
+  const name = localStorage.getItem("digitalFileManagerName") || "";
+  document.getElementById("nameInput").value = name;
+  updateNameDisplay(name);
+}
+
+function saveName() {
+  const name = document.getElementById("nameInput").value.trim();
+  localStorage.setItem("digitalFileManagerName", name);
+  updateNameDisplay(name);
+  alert(name ? `Name saved as "${name}"!` : "Name cleared.");
+}
+
+function updateNameDisplay(name) {
+  document.getElementById("appTitle").textContent =
+    name ? `${name}'s Digital File Manager` : "My Digital File Manager";
+  document.getElementById("welcomeText").textContent =
+    name
+      ? `Welcome, ${name}! Upload files, add descriptions, edit them, and keep everything organized.`
+      : "Upload files, add descriptions, edit them, and keep everything organized.";
+}
+
+const request = indexedDB.open(DB_NAME, 1);
+request.onupgradeneeded = e => {
+  db = e.target.result;
+  if (!db.objectStoreNames.contains(STORE)) {
+    db.createObjectStore(STORE, { keyPath: "id" });
+  }
+};
+request.onsuccess = e => { db = e.target.result; loadName(); render(); };
+request.onerror = () => alert("Could not open local storage.");
+
+function addRecord(record) {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE, "readwrite");
+    tx.objectStore(STORE).put(record);
+    tx.oncomplete = resolve;
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+function getAll() {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE, "readonly");
+    const req = tx.objectStore(STORE).getAll();
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+
+function deleteRecord(id) {
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(STORE, "readwrite");
+    tx.objectStore(STORE).delete(id);
+    tx.oncomplete = resolve;
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+async function saveFile() {
+  const input = document.getElementById("fileInput");
+  const file = input.files[0];
+  if (!file) return alert("Please choose a file first.");
+
+  const record = {
+    id: crypto.randomUUID(),
+    name: file.name,
+    type: file.type || "Unknown",
+    size: file.size,
+    category: document.getElementById("categoryInput").value.trim() || "Uncategorized",
+    description: document.getElementById("descriptionInput").value.trim(),
+    blob: file,
+    created: new Date().toISOString(),
+    modified: new Date().toISOString()
+  };
+
+  try {
+    await addRecord(record);
+    input.value = "";
+    document.getElementById("categoryInput").value = "";
+    document.getElementById("descriptionInput").value = "";
+    render();
+  } catch(e) {
+    alert("Could not save the file. Your browser may have reached its storage limit.");
+  }
+}
+
+function formatBytes(bytes) {
+  if (!bytes) return "0 B";
+  const units = ["B","KB","MB","GB"];
+  const i = Math.floor(Math.log(bytes)/Math.log(1024));
+  return (bytes/Math.pow(1024,i)).toFixed(i ? 1 : 0) + " " + units[i];
+}
+
+function escapeHTML(s) {
+  return String(s).replace(/[&<>"']/g, c => ({
+    "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#039;"
+  }[c]));
+}
+
+async function render() {
+  if (!db) return;
+  const all = await getAll();
+  const search = document.getElementById("search").value.toLowerCase();
+  const filter = document.getElementById("filter").value;
+
+  const categories = [...new Set(all.map(x => x.category))].sort();
+  const select = document.getElementById("filter");
+  const old = select.value;
+  select.innerHTML = '<option value="">All categories</option>' +
+    categories.map(c => `<option value="${escapeHTML(c)}">${escapeHTML(c)}</option>`).join("");
+  select.value = categories.includes(old) ? old : "";
+
+  const filtered = all
+    .filter(x => !filter || x.category === filter)
+    .filter(x => !search || (x.name + " " + x.description + " " + x.category).toLowerCase().includes(search))
+    .sort((a,b) => new Date(b.created) - new Date(a.created));
+
+  document.getElementById("count").textContent = all.length;
+  document.getElementById("size").textContent = formatBytes(all.reduce((n,x)=>n+x.size,0));
+
+  const list = document.getElementById("fileList");
+  if (!filtered.length) {
+    list.innerHTML = '<div class="empty">No files found. Upload your first file above.</div>';
+    return;
+  }
+
+  list.innerHTML = filtered.map(x => `
+    <article class="file-card">
+      <div class="tag">${escapeHTML(x.category)}</div>
+      <div class="file-title">${escapeHTML(x.name)}</div>
+      <div class="meta">${escapeHTML(x.type)} • ${formatBytes(x.size)} • ${new Date(x.created).toLocaleString()}</div>
+      <div class="desc">${escapeHTML(x.description || "No description yet.")}</div>
+      <div class="actions">
+        <button onclick="openFile('${x.id}')">Open</button>
+        <button class="secondary" onclick="editDescription('${x.id}')">Edit description</button>
+        <button class="secondary" onclick="editCategory('${x.id}')">Edit category</button>
+        <button class="danger" onclick="removeFile('${x.id}')">Delete</button>
+      </div>
+    </article>
+  `).join("");
+}
+
+async function find(id) {
+  const all = await getAll();
+  return all.find(x => x.id === id);
+}
+
+async function openFile(id) {
+  const x = await find(id);
+  if (!x) return;
+  const url = URL.createObjectURL(x.blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.target = "_blank";
+  a.rel = "noopener";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+async function editDescription(id) {
+  const x = await find(id);
+  if (!x) return;
+  const value = prompt("Edit the description:", x.description || "");
+  if (value === null) return;
+  x.description = value;
+  x.modified = new Date().toISOString();
+  await addRecord(x);
+  render();
+}
+
+async function editCategory(id) {
+  const x = await find(id);
+  if (!x) return;
+  const value = prompt("Edit the category:", x.category || "");
+  if (value === null) return;
+  x.category = value.trim() || "Uncategorized";
+  x.modified = new Date().toISOString();
+  await addRecord(x);
+  render();
+}
+
+async function removeFile(id) {
+  const x = await find(id);
+  if (!x) return;
+  if (confirm(`Delete "${x.name}"? This cannot be undone.`)) {
+    await deleteRecord(id);
+    render();
+  }
+}
+
+async function exportBackup() {
+  try {
+    const all = await getAll();
+    const records = [];
+
+    for (const x of all) {
+      const buffer = await x.blob.arrayBuffer();
+      const bytes = new Uint8Array(buffer);
+      let binary = "";
+      const chunkSize = 0x8000;
+      for (let i = 0; i < bytes.length; i += chunkSize) {
+        binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+      }
+
+      records.push({
+        id: x.id,
+        name: x.name,
+        type: x.type,
+        size: x.size,
+        category: x.category,
+        description: x.description,
+        created: x.created,
+        modified: x.modified,
+        data: btoa(binary)
+      });
+    }
+
+    const backup = {
+      format: "DigitalFileManagerBackup",
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      name: localStorage.getItem("digitalFileManagerName") || "",
+      files: records
+    };
+
+    const blob = new Blob([JSON.stringify(backup)], {type: "application/json"});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "digital-file-manager-backup.dfmbackup";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+
+    alert(`Backup exported successfully. ${records.length} file(s) included.`);
+  } catch (e) {
+    console.error(e);
+    alert("Could not export the backup. The files may be too large for a browser backup.");
+  }
+}
+
+function base64ToBlob(base64, type) {
+  const binary = atob(base64);
+  const chunkSize = 0x8000;
+  const parts = [];
+  for (let i = 0; i < binary.length; i += chunkSize) {
+    const slice = binary.slice(i, i + chunkSize);
+    const bytes = new Uint8Array(slice.length);
+    for (let j = 0; j < slice.length; j++) bytes[j] = slice.charCodeAt(j);
+    parts.push(bytes);
+  }
+  return new Blob(parts, {type: type || "application/octet-stream"});
+}
+
+async function importBackup(file) {
+  if (!file) return;
+
+  try {
+    const text = await file.text();
+    const backup = JSON.parse(text);
+
+    if (backup.format !== "DigitalFileManagerBackup" || !Array.isArray(backup.files)) {
+      throw new Error("Invalid backup format");
+    }
+
+    if (!confirm(
+      `Import ${backup.files.length} file(s)? Existing files with the same ID will be replaced.`
+    )) {
+      document.getElementById("backupInput").value = "";
+      return;
+    }
+
+    if (typeof backup.name === "string") {
+      localStorage.setItem("digitalFileManagerName", backup.name);
+    }
+
+    for (const item of backup.files) {
+      const blob = base64ToBlob(item.data, item.type);
+      await addRecord({
+        id: item.id || crypto.randomUUID(),
+        name: item.name || "Unnamed file",
+        type: item.type || "Unknown",
+        size: item.size || blob.size,
+        category: item.category || "Uncategorized",
+        description: item.description || "",
+        blob: blob,
+        created: item.created || new Date().toISOString(),
+        modified: item.modified || new Date().toISOString()
+      });
+    }
+
+    document.getElementById("backupInput").value = "";
+    loadName();
+    render();
+    alert("Backup imported successfully. Your files are now stored on this device.");
+  } catch (e) {
+    console.error(e);
+    alert("Could not import the backup. Please choose a backup exported by this Digital File Manager.");
+    document.getElementById("backupInput").value = "";
+  }
+}
+
+</script>
+</body>
+</html>
